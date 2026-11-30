@@ -2,7 +2,18 @@
 
 PocketList 是一款 Android 和 iOS 离线购物清单。用户可以在商店里快速添加、查找和勾选商品。首版数据保存在当前设备。
 
-当前脚手架提供空清单首页和自动验证入口。下列卡片记录需要通过看板交付的功能。
+脚手架启动后只显示 `Hello World`。下列业务功能全部通过 AI Workforce 工作台开发和验收。
+
+## 分层架构
+
+| 目录 | 职责 |
+| --- | --- |
+| `src/presentation` | React Native 界面和用户交互 |
+| `src/application` | 应用用例和访问外部能力的接口 |
+| `src/domain` | 业务实体和规则 |
+| `src/infrastructure` | 本地存储等接口的实现 |
+
+`App.tsx` 负责组装应用。界面调用应用用例，用例依赖领域和接口，基础设施实现接口。Hello World 页面位于 `src/presentation`，其余三层在业务卡交付时填充。
 
 ## 需求与验收
 

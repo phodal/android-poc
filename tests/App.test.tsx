@@ -5,8 +5,8 @@ jest.mock('react-native-safe-area-context', () => {
   return jest.requireActual('react-native-safe-area-context/jest/mock').default;
 });
 
-test('test_empty_state_is_shown_when_the_list_has_no_items', async () => {
+test('test_hello_world_is_shown_when_the_app_starts', async () => {
   await render(<App />);
 
-  expect(screen.getByText('还没有商品')).toBeOnTheScreen();
+  expect(screen.getByRole('header', { name: 'Hello World' })).toBeOnTheScreen();
 });
