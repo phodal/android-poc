@@ -19,10 +19,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22.13.1
           cache: npm
@@ -31,14 +31,18 @@ jobs:
         run: npm ci
 
       - name: Run verification
-        run: npm run verify
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          npm run verify 2>&1 | tee artifacts/verify.log
 
-      - name: Upload JavaScript bundle artifacts
+      - name: Upload verification log and JavaScript bundles
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: javascript-bundles
+          name: javascript-verification
           path: |
+            artifacts/verify.log
             dist/android
             dist/ios
           if-no-files-found: warn
@@ -51,16 +55,16 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22.13.1
           cache: npm
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -69,30 +73,45 @@ jobs:
         run: npm ci
 
       - name: Generate Android project
-        run: CI=1 npx expo prebuild --platform android
+        run: npx expo prebuild --platform android
 
-      - name: Build, install, and launch the Android app
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Prepare Android build SDK
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+
+      - name: Build Android APK with bundled JavaScript
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64
+
+      - name: Enable emulator hardware acceleration
+        run: |
+          sudo chown "$(id -u)" /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+
+      - name: Install and launch the Android app
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
-          profile: pixel_2
+          disable-linux-hw-accel: false
           script: |
-            cd android
-            ./gradlew --no-daemon --stacktrace assembleDebug
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell monkey -p com.phodal.pocketlist 1
-            adb shell dumpsys package com.phodal.pocketlist | grep -q "versionName"
-            mkdir -p ../artifacts
-            adb exec-out screencap -p > ../artifacts/android-smoke.png
+            mkdir -p artifacts
+            adb install -r android/app/build/outputs/apk/release/app-release.apk
+            adb shell am start -W -n com.phodal.pocketlist/.MainActivity > artifacts/android-launch.txt
+            grep -F 'Status: ok' artifacts/android-launch.txt
+            adb shell uiautomator dump /sdcard/pocketlist-window.xml
+            adb pull /sdcard/pocketlist-window.xml artifacts/android-window.xml
+            grep -qF 'package="com.phodal.pocketlist"' artifacts/android-window.xml
+            adb exec-out screencap -p > artifacts/android-smoke.png
+            test -s artifacts/android-smoke.png
 
       - name: Upload Android artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-smoke
           path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            artifacts/android-smoke.png
+            android/app/build/outputs/apk/release/app-release.apk
+            artifacts/
           if-no-files-found: warn
