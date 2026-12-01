@@ -76,7 +76,9 @@ jobs:
         run: npx expo prebuild --platform android
 
       - name: Prepare Android build SDK
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --install "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
 
       - name: Build Android APK with bundled JavaScript
         working-directory: android
