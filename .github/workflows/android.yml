@@ -1,0 +1,119 @@
+name: Android CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify JavaScript and bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.13.1
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run verification
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          npm run verify 2>&1 | tee artifacts/verify.log
+
+      - name: Upload verification log and JavaScript bundles
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: javascript-verification
+          path: |
+            artifacts/verify.log
+            dist/android
+            dist/ios
+          if-no-files-found: warn
+
+  android-smoke:
+    name: Build and launch Android emulator
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.13.1
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Android project
+        run: npx expo prebuild --platform android
+
+      - name: Prepare Android build SDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+
+      - name: Build Android APK with bundled JavaScript
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64
+
+      - name: Enable emulator hardware acceleration
+        run: |
+          sudo chown "$(id -u)" /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+
+      - name: Install and launch the Android app
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-linux-hw-accel: false
+          script: |
+            mkdir -p artifacts
+            adb install -r android/app/build/outputs/apk/release/app-release.apk
+            adb shell am start -W -n com.phodal.pocketlist/.MainActivity > artifacts/android-launch.txt
+            grep -F 'Status: ok' artifacts/android-launch.txt
+            adb shell uiautomator dump /sdcard/pocketlist-window.xml
+            adb pull /sdcard/pocketlist-window.xml artifacts/android-window.xml
+            grep -qF 'package="com.phodal.pocketlist"' artifacts/android-window.xml
+            adb exec-out screencap -p > artifacts/android-smoke.png
+            test -s artifacts/android-smoke.png
+
+      - name: Upload Android artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-smoke
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            artifacts/
+          if-no-files-found: warn
