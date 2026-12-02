@@ -1,4 +1,4 @@
-name: Android CI
+name: Mobile CI
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: mobile-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -20,6 +20,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -56,6 +59,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -80,9 +86,12 @@ jobs:
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$sdkmanager" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
 
-      - name: Build Android APK with bundled JavaScript
-        working-directory: android
-        run: ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64
+      - name: Build Android APK for CI and SIT simulators
+        run: |
+          mkdir -p artifacts
+          git rev-parse HEAD > artifacts/candidate-sha.txt
+          cd android
+          ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64,arm64-v8a
 
       - name: Enable emulator hardware acceleration
         run: |
@@ -116,4 +125,65 @@ jobs:
           path: |
             android/app/build/outputs/apk/release/app-release.apk
             artifacts/
+          if-no-files-found: warn
+
+  ios-smoke:
+    name: Build and launch iOS simulator
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.13.1
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate iOS project
+        run: npx expo prebuild --platform ios
+
+      - name: Build iOS simulator app
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          git rev-parse HEAD > artifacts/candidate-sha.txt
+          xcodebuild -workspace ios/PocketList.xcworkspace -scheme PocketList \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee artifacts/ios-build.log
+          ditto -c -k --keepParent ios/build/Build/Products/Release-iphonesimulator/PocketList.app artifacts/PocketList-simulator.zip
+
+      - name: Install and launch the iOS app
+        shell: bash
+        run: |
+          simulator_id=$(xcrun simctl list devices available --json | jq -er '
+            [.devices | to_entries | sort_by(.key) | reverse[]
+              | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+              | .value[] | select(.name == "iPhone 17")][0].udid
+          ')
+          xcrun simctl boot "$simulator_id"
+          xcrun simctl bootstatus "$simulator_id" -b
+          xcrun simctl status_bar "$simulator_id" override --time '9:41'
+          xcrun simctl install "$simulator_id" ios/build/Build/Products/Release-iphonesimulator/PocketList.app
+          xcrun simctl launch "$simulator_id" com.phodal.pocketlist | tee artifacts/ios-launch.txt
+          xcrun simctl io "$simulator_id" screenshot artifacts/ios-smoke.png
+          test -s artifacts/ios-smoke.png
+
+      - name: Upload iOS artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-smoke
+          path: artifacts/
           if-no-files-found: warn
